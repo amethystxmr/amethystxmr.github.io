@@ -4,9 +4,15 @@ import { createPortal } from "react-dom";
 export function Hint({
   children,
   className,
+  trigger,
+  label = "Show hint",
+  openOnHover = true,
 }: {
   children: React.ReactNode;
   className?: string;
+  trigger?: React.ReactNode;
+  label?: string;
+  openOnHover?: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
   const [hovered, setHovered] = React.useState(false);
@@ -36,13 +42,14 @@ export function Hint({
         return;
       }
       const tooltip = tooltipRef.current;
-      const target = event.target as Node | null;
+      const target = event.target;
       if (
-        target &&
+        target instanceof Node &&
         !root.contains(target) &&
         !(tooltip && tooltip.contains(target))
       ) {
         setOpen(false);
+        setHovered(false);
       }
     };
 
@@ -52,7 +59,7 @@ export function Hint({
     };
   }, [open]);
 
-  const visible = open || hovered;
+  const visible = open || (openOnHover && hovered);
   const updateTooltipPosition = React.useCallback(() => {
     const root = rootRef.current;
     if (!root) {
@@ -88,10 +95,13 @@ export function Hint({
     updateTooltipPosition();
     const onViewportChange = () => updateTooltipPosition();
     window.addEventListener("resize", onViewportChange);
-    window.addEventListener("scroll", onViewportChange, { passive: true });
+    window.addEventListener("scroll", onViewportChange, {
+      passive: true,
+      capture: true,
+    });
     return () => {
       window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("scroll", onViewportChange);
+      window.removeEventListener("scroll", onViewportChange, true);
     };
   }, [updateTooltipPosition, visible]);
 
@@ -99,18 +109,45 @@ export function Hint({
     <span
       ref={rootRef}
       className={`relative inline-flex ${className ?? ""}`.trim()}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onPointerEnter={(event) => {
+        if (openOnHover && event.pointerType === "mouse") {
+          setHovered(true);
+        }
+      }}
+      onPointerLeave={() => setHovered(false)}
     >
       <button
         type="button"
-        aria-label="Show hint"
+        aria-label={label}
         aria-expanded={visible}
         aria-controls={tooltipId}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/35 bg-white/10 text-[11px] font-bold text-white/90 transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300/70"
-        onClick={() => setOpen((prev) => !prev)}
+        aria-describedby={visible ? tooltipId : undefined}
+        className={
+          trigger !== undefined
+            ? "cursor-pointer rounded-sm text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300/70"
+            : "inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/35 bg-white/10 text-[11px] font-bold text-white/90 transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300/70"
+        }
+        onFocus={(event) => {
+          if (openOnHover && event.currentTarget.matches(":focus-visible")) {
+            setHovered(true);
+          }
+        }}
+        onBlur={() => {
+          setHovered(false);
+          setOpen(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            setOpen(false);
+            setHovered(false);
+          }
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
       >
-        i
+        {trigger ?? "i"}
       </button>
 
       {visible &&

@@ -10,8 +10,8 @@ import {
   downloadBlob,
   formatWalletTimestamp,
   splitAddressBy6,
-  toFiat,
 } from "../utils";
+import { TransactionFiatAmount } from "./TransactionFiatAmount";
 import {
   Button,
   ButtonsHolder,
@@ -59,12 +59,25 @@ export function TransactionsTab({
   isMultisigWallet: boolean;
 }) {
   const alert = useAlert();
+  const [currentDayTimestamp, setCurrentDayTimestamp] = React.useState(
+    Date.now,
+  );
   const isUnmountedRef = useIsUnmountedRef();
   const [expandedIndexFromEnd, setExpandedIndexFromEnd] = React.useState<
     number | null
   >(null);
   const [paymentProofState, setPaymentProofState] =
     React.useState<PaymentProofState | null>(null);
+
+  React.useEffect(() => {
+    const tomorrow = new Date(currentDayTimestamp);
+    tomorrow.setHours(24, 0, 0, 0);
+    const timer = window.setTimeout(
+      () => setCurrentDayTimestamp(Date.now()),
+      Math.max(0, tomorrow.getTime() - Date.now()) + 100,
+    );
+    return () => window.clearTimeout(timer);
+  }, [currentDayTimestamp]);
 
   const allPayments = React.useMemo(
     () => (payments ? [...(mempoolPayments || []), ...payments] : null),
@@ -289,11 +302,12 @@ export function TransactionsTab({
                         {isOutgoing ? "-" : "+"}
                         {balanceToString(p.amount)} XMR
                       </div>
-                      <div className="text-xs text-white/50">
-                        {price
-                          ? `~${toFiat(p.amount, price).toFixed(2)} EUR`
-                          : "Fiat unavailable"}
-                      </div>
+                      <TransactionFiatAmount
+                        amount={p.amount}
+                        timestamp={p.timestamp}
+                        price={price}
+                        currentDayTimestamp={currentDayTimestamp}
+                      />
                       {confirmationsText && (
                         <div className="text-[11px] text-white/45">
                           {confirmationsText}
