@@ -1,0 +1,22 @@
+diff --git a/contrib/epee/include/memwipe.h b/contrib/epee/include/memwipe.h
+--- a/contrib/epee/include/memwipe.h
++++ b/contrib/epee/include/memwipe.h
+@@ -32,6 +32,7 @@
+ #ifdef __cplusplus
+ #include <array>
+ #include <cstddef>
++#include <type_traits>
+ 
+ extern "C" {
+ #endif
+diff --git a/contrib/epee/include/wipeable_string.h b/contrib/epee/include/wipeable_string.h
+--- a/contrib/epee/include/wipeable_string.h
++++ b/contrib/epee/include/wipeable_string.h
+@@ -32,6 +32,7 @@
+ #include <boost/optional/optional.hpp>
+ #include <stddef.h>
+ #include <vector>
+ #include <string>
++#include <type_traits>
+ #include "memwipe.h"
+ #include "fnv1.h"
