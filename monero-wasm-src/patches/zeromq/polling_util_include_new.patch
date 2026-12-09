@@ -1,0 +1,11 @@
+diff --git a/src/polling_util.hpp b/src/polling_util.hpp
+--- a/src/polling_util.hpp
++++ b/src/polling_util.hpp
+@@ -30,6 +30,7 @@
+ #ifndef __ZMQ_SOCKET_POLLING_UTIL_HPP_INCLUDED__
+ #define __ZMQ_SOCKET_POLLING_UTIL_HPP_INCLUDED__
+ 
++#include <new>
+ #include <stdlib.h>
+ #include <vector>
+ 
