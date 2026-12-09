@@ -65,42 +65,7 @@ function(find_boost_source_subdir boost_extract_dir out_subdir)
     set(${out_subdir} "" PARENT_SCOPE)
 endfunction()
 
-function(apply_patch_with_reverse_check target_dir patch_file patch_label)
-    # `patch` uses hunk context matching (with fuzz), so it tolerates line shifts
-    # better than direct line-number anchored edits across minor upstream updates.
-    execute_process(
-        COMMAND patch --batch --forward --dry-run -F 3 -p1 -i "${patch_file}"
-        WORKING_DIRECTORY "${target_dir}"
-        RESULT_VARIABLE PATCH_FWD_DRY_RC
-        OUTPUT_QUIET
-        ERROR_QUIET
-    )
-    if(PATCH_FWD_DRY_RC EQUAL 0)
-        execute_process(
-            COMMAND patch --batch --forward -F 3 -p1 -i "${patch_file}"
-            WORKING_DIRECTORY "${target_dir}"
-            RESULT_VARIABLE PATCH_APPLY_RC
-        )
-        if(NOT PATCH_APPLY_RC EQUAL 0)
-            message(FATAL_ERROR "Failed to apply ${patch_label}: ${patch_file}")
-        endif()
-        return()
-    endif()
-
-    execute_process(
-        COMMAND patch --batch --reverse --dry-run -F 3 -p1 -i "${patch_file}"
-        WORKING_DIRECTORY "${target_dir}"
-        RESULT_VARIABLE PATCH_REV_DRY_RC
-        OUTPUT_QUIET
-        ERROR_QUIET
-    )
-    if(PATCH_REV_DRY_RC EQUAL 0)
-        message(STATUS "Patch already applied (${patch_label}): ${patch_file}")
-        return()
-    endif()
-
-    message(FATAL_ERROR "Patch does not apply cleanly (${patch_label}): ${patch_file}")
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/ApplyPatch.cmake")
 
 
 
@@ -273,9 +238,11 @@ ExternalProject_Add(zeromq_ep
     BUILD_IN_SOURCE 0
 
     PATCH_COMMAND
-    sh "${CMAKE_SOURCE_DIR}/patches/zeromq/apply.sh"
-    <SOURCE_DIR>
-    "${CMAKE_SOURCE_DIR}/patches/zeromq/polling_util_include_new.patch"
+    ${CMAKE_COMMAND}
+    "-DPATCH_TARGET_DIR=<SOURCE_DIR>"
+    "-DPATCH_FILE=${CMAKE_SOURCE_DIR}/patches/zeromq/polling_util_include_new.patch"
+    -DPATCH_LABEL=zeromq
+    -P "${CMAKE_CURRENT_LIST_DIR}/ApplyPatch.cmake"
 
 
     CONFIGURE_COMMAND
