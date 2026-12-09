@@ -272,6 +272,11 @@ ExternalProject_Add(zeromq_ep
     BINARY_DIR "${ZMQ_BINARY_DIR}"
     BUILD_IN_SOURCE 0
 
+    PATCH_COMMAND
+    sh "${CMAKE_SOURCE_DIR}/patches/zeromq/apply.sh"
+    <SOURCE_DIR>
+    "${CMAKE_SOURCE_DIR}/patches/zeromq/polling_util_include_new.patch"
+
 
     CONFIGURE_COMMAND
     ${ZMQ_ENV} ${CMAKE_CMD}

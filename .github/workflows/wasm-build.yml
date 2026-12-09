@@ -42,7 +42,7 @@ jobs:
             monero-wasm-src/built-wasm-${{ env.BUILD_TYPE }}
             monero-wasm-src/built-wasm-emcache-${{ env.BUILD_TYPE }}
             monero-wasm-src/built-wasm-depends-${{ env.BUILD_TYPE }}
-          key: ${{ runner.os }}-wasm-${{ env.WASM_CACHE_EPOCH }}-${{ env.EMSCRIPTEN_VERSION }}-${{ env.BUILD_TYPE }}-${{ steps.monero_ref.outputs.sha }}-${{ hashFiles('monero-wasm-src/ContribDepends.cmake', 'monero-wasm-src/build.sh', 'monero-wasm-src/build-wasm-cmds.sh', 'monero-wasm-src/CMakeLists.txt', 'monero-wasm-src/patches/boost/*.patch', 'monero-wasm-src/patches/monero/*.patch', 'monero-wasm-src/monero/contrib/depends/packages/*.mk') }}
+          key: ${{ runner.os }}-wasm-${{ env.WASM_CACHE_EPOCH }}-${{ env.EMSCRIPTEN_VERSION }}-${{ env.BUILD_TYPE }}-${{ steps.monero_ref.outputs.sha }}-${{ hashFiles('monero-wasm-src/ContribDepends.cmake', 'monero-wasm-src/build.sh', 'monero-wasm-src/build-wasm-cmds.sh', 'monero-wasm-src/CMakeLists.txt', 'monero-wasm-src/patches/boost/*.patch', 'monero-wasm-src/patches/monero/*.patch', 'monero-wasm-src/patches/zeromq/*', 'monero-wasm-src/monero/contrib/depends/packages/*.mk') }}
 
       - name: Setup emsdk (local)
         run: |
