@@ -72,9 +72,14 @@ export function TransactionsTab({
   React.useEffect(() => {
     const tomorrow = new Date(currentDayTimestamp);
     tomorrow.setHours(24, 0, 0, 0);
+    const tomorrowUtc = new Date(currentDayTimestamp);
+    tomorrowUtc.setUTCHours(24, 0, 0, 0);
     const timer = window.setTimeout(
       () => setCurrentDayTimestamp(Date.now()),
-      Math.max(0, tomorrow.getTime() - Date.now()) + 100,
+      Math.max(
+        0,
+        Math.min(tomorrow.getTime(), tomorrowUtc.getTime()) - Date.now(),
+      ) + 100,
     );
     return () => window.clearTimeout(timer);
   }, [currentDayTimestamp]);

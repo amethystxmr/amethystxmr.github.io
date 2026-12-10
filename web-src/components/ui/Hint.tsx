@@ -7,12 +7,16 @@ export function Hint({
   trigger,
   label = "Show hint",
   openOnHover = true,
+  openOnClick = true,
+  onClick,
 }: {
   children: React.ReactNode;
   className?: string;
   trigger?: React.ReactNode;
   label?: string;
   openOnHover?: boolean;
+  openOnClick?: boolean;
+  onClick?: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
   const [hovered, setHovered] = React.useState(false);
@@ -30,6 +34,12 @@ export function Hint({
   React.useEffect(() => {
     setMounted(true);
   }, []);
+
+  React.useEffect(() => {
+    if (!openOnClick) {
+      setOpen(false);
+    }
+  }, [openOnClick]);
 
   React.useEffect(() => {
     if (!open) {
@@ -59,7 +69,7 @@ export function Hint({
     };
   }, [open]);
 
-  const visible = open || (openOnHover && hovered);
+  const visible = (openOnClick && open) || (openOnHover && hovered);
   const updateTooltipPosition = React.useCallback(() => {
     const root = rootRef.current;
     if (!root) {
@@ -144,7 +154,8 @@ export function Hint({
         }}
         onClick={(event) => {
           event.stopPropagation();
-          setOpen((prev) => !prev);
+          onClick?.();
+          setOpen((prev) => openOnClick && !prev);
         }}
       >
         {trigger ?? "i"}
