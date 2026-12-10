@@ -43,11 +43,26 @@ jobs:
       - wasm_build
     permissions:
       contents: read
-      pages: write
-      id-token: write
     uses: ./.github/workflows/web-frontend.yml
     with:
       build_type: ${{ needs.resolve_build_type.outputs.build_type }}
+
+  deploy_pages:
+    needs: web_frontend
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.web_frontend.outputs.pages_artifact_name }}
 
   e2e_tests:
     needs:
@@ -100,7 +115,7 @@ jobs:
 
   wait_for_pages_deploy:
     needs:
-      - web_frontend
+      - deploy_pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
