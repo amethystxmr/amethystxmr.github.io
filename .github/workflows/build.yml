@@ -115,7 +115,7 @@ jobs:
         id: release_tag
         run: echo "value=master-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Create release
+      - name: Prepare native release draft
         id: release
         if: steps.release_target.outputs.current == 'true'
         continue-on-error: true
@@ -126,13 +126,31 @@ jobs:
           commit: ${{ github.sha }}
           generateReleaseNotes: true
           artifactErrorsFailBuild: true
-          makeLatest: true
-          immutableCreate: true
+          draft: true
+          allowUpdates: true
+          updateOnlyUnreleased: true
+          makeLatest: false
           skipIfReleaseExists: true
           artifacts: release-assets/*
 
+      - name: Publish native release
+        id: publish
+        if: steps.release.outcome == 'success' && steps.release.outputs.id != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: |
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq '.object.sha')"
+          if [ "$current_sha" != "$GITHUB_SHA" ]; then
+            echo "Skipping native release publication for $GITHUB_SHA: master is now $current_sha. The draft remains unpublished; binaries are available in Actions artifacts." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false -f make_latest=true --silent
+
       - name: Verify native release publication
-        if: steps.release.outcome == 'failure'
+        if: steps.release.outcome == 'failure' || steps.publish.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
