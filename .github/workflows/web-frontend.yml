@@ -6,14 +6,18 @@ on:
       build_type:
         required: true
         type: string
+    outputs:
+      pages_artifact_name:
+        description: Pages artifact produced by this build attempt
+        value: ${{ jobs.web_frontend.outputs.pages_artifact_name }}
 
 jobs:
   web_frontend:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
+    outputs:
+      pages_artifact_name: ${{ steps.pages_artifact.outputs.name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,13 +61,14 @@ jobs:
           path: built-web
           if-no-files-found: error
 
+      - name: Resolve Pages artifact name
+        id: pages_artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: echo "name=github-pages-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
       - name: Upload Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-pages-artifact@v3
         with:
+          name: ${{ steps.pages_artifact.outputs.name }}
           path: built-web
-
-      - name: Deploy to GitHub Pages
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        id: deploy
-        uses: actions/deploy-pages@v4
