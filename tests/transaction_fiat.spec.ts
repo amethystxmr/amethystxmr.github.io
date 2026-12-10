@@ -4,6 +4,11 @@ import { createServer, type ViteDevServer } from "vite";
 const OLD_TIMESTAMP = Date.parse("2017-08-31T12:00:00Z") / 1000;
 const TODAY_TIMESTAMP = Date.parse("2026-12-09T08:00:00Z") / 1000;
 const PRICE_API = "https://api.kraken.com/0/public/Trades?*";
+const BULK_URL =
+  "https://api.kraken.com/0/public/OHLC?pair=XMREUR&interval=1440";
+const DAY = 86400;
+const UTC_DAY = Date.parse("2026-12-09T00:00:00Z") / 1000;
+const RECENT_TIMESTAMP = Date.parse("2026-12-01T12:00:00Z") / 1000;
 let fixtureServer: ViteDevServer | null = null;
 let fixtureUrl = "";
 
@@ -28,6 +33,9 @@ test.afterAll(async () => {
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-09T12:00:00Z"));
+  await page.route("https://api.kraken.com/0/public/**", (route) =>
+    route.fulfill({ status: 503 }),
+  );
   // Mount the real transactions UI without booting a wallet or contacting a daemon.
   await page.route("**/App.tsx", (route) =>
     route.fulfill({
@@ -114,140 +122,295 @@ function priceResponse(since: string, price = "100.00", offset = 60) {
   };
 }
 
-test("shows both values, deduplicates dates and reuses the persistent cache", async ({
-  page,
-}) => {
-  const requests: string[] = [];
-  await page.route(PRICE_API, async (route) => {
-    const url = new URL(route.request().url());
-    const since = url.searchParams.get("since") ?? "0";
-    requests.push(since);
-    expect(url.searchParams.get("pair")).toBe("XMREUR");
-    expect(url.searchParams.get("count")).toBe("1");
-    await route.fulfill({ json: priceResponse(since) });
-  });
+function bulkResponse(today = UTC_DAY) {
+  return {
+    error: [],
+    result: {
+      XXMRZEUR: Array.from({ length: 721 }, (_, index) => [
+        today - (720 - index) * DAY,
+        index === 720 ? "999.00" : "100.00",
+        "200.00",
+        "90.00",
+        "150.00",
+        "120.00",
+        "1.00",
+        1,
+      ]),
+      last: today,
+    },
+  };
+}
 
-  await showTransactions(page, [OLD_TIMESTAMP, OLD_TIMESTAMP + 3600]);
-  const historical = page.getByRole("button", {
+function requestsToKraken(page: Page) {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).hostname === "api.kraken.com")
+      requests.push(request.url());
+  });
+  return requests;
+}
+
+const historicalAmount = (page: Page) =>
+  page.getByRole("button", {
     name: "Value on transaction date: ~200.00 EUR",
     exact: true,
   });
-  await expect(historical).toHaveCount(2);
-  await expect(
-    page.getByRole("button", {
-      name: "Current value: ~400.00 EUR",
-      exact: true,
-    }),
-  ).toHaveCount(2);
-  expect(requests).toEqual(["1504126800000000000"]);
+const requestButton = (page: Page) =>
+  page.getByRole("button", { name: /^Request historical value/ });
+const loadingButton = (page: Page) =>
+  page.getByRole("button", { name: /^Loading historical value/ });
 
-  await historical.first().hover();
-  await expect(historical.first()).toHaveCSS("cursor", "pointer");
-  await expect(page.getByRole("tooltip")).toHaveCount(0);
-  await historical.first().click();
-  await expect(page.getByRole("tooltip")).toContainText(
-    "Kraken's first XMR/EUR trade",
+async function mockTrades(page: Page, status = 200) {
+  await page.route(PRICE_API, (route) => {
+    const since =
+      new URL(route.request().url()).searchParams.get("since") ?? "0";
+    return route.fulfill({ status, json: priceResponse(since) });
+  });
+}
+
+test("one fixed batch covers all recent dates, while old dates stay private", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  await page.route(BULK_URL, (route) =>
+    route.fulfill({ json: bulkResponse() }),
   );
-  await expect(page.getByRole("tooltip")).toContainText("Europe/Helsinki");
-  await expect(page.getByText("Tx hash:", { exact: true })).toHaveCount(0);
-  await historical.first().click();
+  await showTransactions(page, [
+    RECENT_TIMESTAMP,
+    RECENT_TIMESTAMP - 5 * DAY,
+    OLD_TIMESTAMP,
+  ]);
+  await expect(historicalAmount(page)).toHaveCount(2);
+  await expect(requestButton(page)).toHaveCount(1);
+  expect(requests).toEqual([BULK_URL]);
+  const historical = historicalAmount(page).first();
+  await historical.hover();
+  await expect(historical).toHaveCSS("cursor", "pointer");
   await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await historical.click();
+  await expect(page.getByRole("tooltip")).toContainText("opening XMR/EUR rate");
+  await expect(page.getByRole("tooltip")).toContainText("UTC");
+  await expect(page.getByText("Tx hash:", { exact: true })).toHaveCount(0);
 
+  // A different wallet/date uses a day that the first batch already cached.
+  await showTransactions(page, [RECENT_TIMESTAMP - 20 * DAY]);
+  await expect(historicalAmount(page)).toHaveCount(1);
+  expect(requests).toEqual([BULK_URL]);
+});
+
+test("a week-old cache needs no refresh until a required day is missing", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  let batchDay = UTC_DAY;
+  await page.route(BULK_URL, (route) =>
+    route.fulfill({ json: bulkResponse(batchDay) }),
+  );
+  await showTransactions(page, [RECENT_TIMESTAMP]);
+  await expect(historicalAmount(page)).toHaveCount(1);
+  await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+  batchDay += 7 * DAY;
+  await showTransactions(page, [RECENT_TIMESTAMP]);
+  await expect(historicalAmount(page)).toHaveCount(1);
+  expect(requests).toEqual([BULK_URL]);
+  await showTransactions(page, [batchDay - DAY + 3600]);
+  await expect(historicalAmount(page)).toHaveCount(1);
+  expect(requests).toEqual([BULK_URL, BULK_URL]);
+});
+
+test("old dates request only on click; spinner shows status and success is shared and cached", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(PRICE_API, async (route) => {
+    await pending;
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get("since")).toBe("1504137600000000000");
+    expect(url.searchParams.get("count")).toBe("1");
+    await route.fulfill({
+      json: priceResponse(url.searchParams.get("since") ?? "0"),
+    });
+  });
+  await showTransactions(page, [OLD_TIMESTAMP, OLD_TIMESTAMP + 3600]);
+  await expect(requestButton(page)).toHaveCount(2);
+  expect(requests).toEqual([]);
+  await requestButton(page).first().hover();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await requestButton(page).first().click();
+  await expect(loadingButton(page)).toHaveCount(2);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(page.getByText("Tx hash:", { exact: true })).toHaveCount(0);
+  // Both rows read the same in-flight state for this day.
+  await expect(requestButton(page)).toHaveCount(0);
+  await loadingButton(page).first().click();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Loading the historical",
+  );
+  release();
+  await expect(historicalAmount(page)).toHaveCount(2);
+  expect(requests).toHaveLength(1);
+  await expect(page.getByRole("tooltip")).toContainText("opening XMR/EUR rate");
   await showTransactions(page, [OLD_TIMESTAMP]);
-  await expect(historical).toHaveCount(1);
+  await expect(historicalAmount(page)).toHaveCount(1);
   expect(requests).toHaveLength(1);
 });
 
-test("today, future and missing dates show only the current value", async ({
+test("a successful manual price updates other rows for the same day", async ({
   page,
 }) => {
-  let requests = 0;
-  await page.route(PRICE_API, async (route) => {
-    requests += 1;
-    await route.fulfill({ status: 500 });
+  const requests = requestsToKraken(page);
+  await mockTrades(page);
+  await showTransactions(page, [OLD_TIMESTAMP, OLD_TIMESTAMP + 3600]);
+  await expect(requestButton(page)).toHaveCount(2);
+  await requestButton(page).first().click();
+  await expect(historicalAmount(page)).toHaveCount(2);
+  expect(requests).toHaveLength(1);
+});
+
+test("the service reuses a rate persisted after the row mounted", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  await showTransactions(page, [OLD_TIMESTAMP]);
+  await expect(requestButton(page)).toBeVisible();
+  await page.evaluate(async () => {
+    const servicePath = "/services/historicalXmrPrice.ts";
+    const { historicalXmrPrices } = await import(servicePath);
+    const start = Date.parse("2017-08-31T00:00:00Z") / 1000;
+    // Another consumer has persisted a price after this row first mounted.
+    localStorage.setItem(
+      `xmr_historical_price_eur_kraken_utc_open_v2_${start}`,
+      "100",
+    );
+    await historicalXmrPrices.load({ start, end: start + 86400 }, Date.now());
   });
-  await showTransactions(page, [TODAY_TIMESTAMP, TODAY_TIMESTAMP + 86400, 0]);
+  await expect(historicalAmount(page)).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+test("today, future and missing dates show only the current value without history requests", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  await showTransactions(page, [TODAY_TIMESTAMP, TODAY_TIMESTAMP + DAY, 0]);
   await expect(
     page.getByRole("button", { name: /^Current value:/ }),
   ).toHaveCount(3);
-  await expect(
-    page.getByRole("button", { name: /^Value on transaction date:/ }),
-  ).toHaveCount(0);
-  expect(requests).toBe(0);
+  await expect(requestButton(page)).toHaveCount(0);
+  await expect(loadingButton(page)).toHaveCount(0);
+  expect(requests).toEqual([]);
 });
 
-test("a local yesterday still gets its own value near UTC midnight", async ({
+test("timestamps select UTC days even when the displayed local date differs", async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date("2026-12-08T22:30:00Z"));
-  const requests: string[] = [];
-  await page.route(PRICE_API, async (route) => {
-    const since =
-      new URL(route.request().url()).searchParams.get("since") ?? "0";
-    requests.push(since);
-    await route.fulfill({ json: priceResponse(since) });
+  const requests = requestsToKraken(page);
+  await mockTrades(page);
+  await showTransactions(page, [Date.parse("2017-08-31T22:30:00Z") / 1000]);
+  await requestButton(page).click();
+  await expect(historicalAmount(page)).toBeVisible();
+  expect(new URL(requests[0]).searchParams.get("since")).toBe(
+    "1504137600000000000",
+  );
+  await historicalAmount(page).click();
+  await expect(page.getByRole("tooltip")).toContainText("UTC");
+});
+
+test("batch failure never falls back to individual days automatically", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  await page.route(BULK_URL, (route) => route.fulfill({ status: 429 }));
+  await showTransactions(page, [RECENT_TIMESTAMP, RECENT_TIMESTAMP - DAY]);
+  await expect(requestButton(page)).toHaveCount(2);
+  expect(requests).toEqual([BULK_URL]);
+  await mockTrades(page);
+  await requestButton(page).first().click();
+  await expect(historicalAmount(page)).toHaveCount(1);
+  expect(requests).toHaveLength(2);
+  expect(new URL(requests[1]).pathname).toBe("/0/public/Trades");
+});
+
+test("failed manual requests return to the magnifier and retry only on another click", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  await showTransactions(page, [Date.parse("2026-12-08T21:30:00Z") / 1000]);
-  await expect(
-    page.getByRole("button", {
-      name: "Value on transaction date: ~200.00 EUR",
-    }),
-  ).toBeVisible();
-  expect(requests).toEqual(["1796680800000000000"]);
-});
-
-test("an unavailable historical rate is retried after reopening and never replaces the current value", async ({
-  page,
-}) => {
-  let requests = 0;
   await page.route(PRICE_API, async (route) => {
-    requests += 1;
-    const since =
-      new URL(route.request().url()).searchParams.get("since") ?? "0";
-    await route.fulfill(
-      requests === 1
-        ? { status: 429, json: { error: ["EAPI:Rate limit exceeded"] } }
-        : { json: priceResponse(since) },
-    );
+    await pending;
+    await route.fulfill({ status: 429 });
   });
   await showTransactions(page, [OLD_TIMESTAMP]);
-  await expect(
-    page.getByRole("button", {
-      name: "Value on transaction date: Unavailable",
-    }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Current value: ~400.00 EUR" }),
-  ).toBeVisible();
-  await showTransactions(page, [OLD_TIMESTAMP]);
-  await expect(
-    page.getByRole("button", {
-      name: "Value on transaction date: ~200.00 EUR",
-    }),
-  ).toBeVisible();
-  expect(requests).toBe(2);
+  await requestButton(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(loadingButton(page)).toBeVisible();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await loadingButton(page).click();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Loading the historical",
+  );
+  release();
+  await expect(requestButton(page)).toBeVisible();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  await mockTrades(page);
+  await requestButton(page).click();
+  await expect(historicalAmount(page)).toBeVisible();
+  expect(requests).toHaveLength(2);
 });
 
-test("rejects a trade from another day instead of caching an incorrect historical rate", async ({
+test("rejects a trade from another UTC day and preserves the current value", async ({
   page,
 }) => {
-  await page.route(PRICE_API, async (route) => {
+  await page.route(PRICE_API, (route) => {
     const since =
       new URL(route.request().url()).searchParams.get("since") ?? "0";
-    await route.fulfill({ json: priceResponse(since, "100.00", 86400) });
+    return route.fulfill({ json: priceResponse(since, "100.00", DAY) });
   });
   await showTransactions(page, [OLD_TIMESTAMP], null);
-  await expect(
-    page.getByRole("button", {
-      name: "Value on transaction date: Unavailable",
-    }),
-  ).toBeVisible();
+  await requestButton(page).click();
+  await expect(requestButton(page)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Current value: Fiat unavailable" }),
   ).toBeVisible();
+  const cached = await page.evaluate(() =>
+    Object.keys(localStorage).filter((key) =>
+      key.startsWith("xmr_historical_price_"),
+    ),
+  );
+  expect(cached).toEqual([]);
 });
 
-test("current value hints open on click or keyboard activation and close with Escape", async ({
+test("invalid daily rates and the unfinished candle never enter the cache", async ({
+  page,
+}) => {
+  await page.route(BULK_URL, (route) => {
+    const response = bulkResponse();
+    response.result.XXMRZEUR[719][1] = "NaN";
+    response.result.XXMRZEUR[718][1] = "0";
+    return route.fulfill({ json: response });
+  });
+  await showTransactions(page, [
+    UTC_DAY - DAY + 3600,
+    UTC_DAY - 2 * DAY + 3600,
+  ]);
+  await expect(requestButton(page)).toHaveCount(2);
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  for (const day of [UTC_DAY, UTC_DAY - DAY, UTC_DAY - 2 * DAY]) {
+    expect(keys).not.toContain(
+      `xmr_historical_price_eur_kraken_utc_open_v2_${day}`,
+    );
+  }
+});
+
+test("current value hints support click, keyboard, Escape and outside dismissal", async ({
   page,
 }) => {
   await showTransactions(page, [TODAY_TIMESTAMP]);
@@ -271,70 +434,58 @@ test("current value hints open on click or keyboard activation and close with Es
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 });
 
-test("offscreen transactions request history only after scrolling into view", async ({
+test("offscreen recent dates load one batch only after scrolling into view", async ({
   page,
 }) => {
-  let requests = 0;
-  await page.route(PRICE_API, async (route) => {
-    requests += 1;
-    const since =
-      new URL(route.request().url()).searchParams.get("since") ?? "0";
-    await route.fulfill({ json: priceResponse(since) });
-  });
+  const requests = requestsToKraken(page);
+  await page.route(BULK_URL, (route) =>
+    route.fulfill({ json: bulkResponse() }),
+  );
   await showTransactions(page, [
     ...Array.from({ length: 40 }, () => TODAY_TIMESTAMP),
-    OLD_TIMESTAMP,
+    RECENT_TIMESTAMP,
   ]);
-  const historical = page.getByRole("button", {
-    name: /^Value on transaction date:/,
-  });
-  await expect(historical).not.toBeInViewport();
-  expect(requests).toBe(0);
-  await historical.scrollIntoViewIfNeeded();
-  await expect(historical).toHaveText("~200.00 EUR");
-  expect(requests).toBe(1);
+  await expect(requestButton(page)).not.toBeInViewport();
+  expect(requests).toEqual([]);
+  await requestButton(page).scrollIntoViewIfNeeded();
+  await expect(historicalAmount(page)).toBeVisible();
+  expect(requests).toEqual([BULK_URL]);
 });
 
-test("today's transaction gains a historical value after local midnight", async ({
+test("history appears after the local day and the UTC candle have both finished", async ({
   page,
 }) => {
   const beforeMidnight = new Date("2026-12-09T21:59:59Z");
   await page.clock.install({ time: beforeMidnight });
   await page.clock.pauseAt(beforeMidnight);
-  await page.route(PRICE_API, async (route) => {
-    const since =
-      new URL(route.request().url()).searchParams.get("since") ?? "0";
-    await route.fulfill({ json: priceResponse(since) });
-  });
+  await page.route(BULK_URL, (route) =>
+    route.fulfill({ json: bulkResponse(UTC_DAY + DAY) }),
+  );
   await showTransactions(page, [TODAY_TIMESTAMP]);
-  await expect(
-    page.getByRole("button", { name: /^Value on transaction date:/ }),
-  ).toHaveCount(0);
+  await expect(historicalAmount(page)).toHaveCount(0);
   await page.clock.fastForward(2000);
-  await expect(
-    page.getByRole("button", {
-      name: "Value on transaction date: ~200.00 EUR",
-    }),
-  ).toBeVisible();
+  await expect(loadingButton(page)).toHaveCount(0);
+  await expect(requestButton(page)).toHaveCount(0);
+  await page.clock.fastForward(2 * 60 * 60 * 1000);
+  await expect(historicalAmount(page)).toBeVisible();
 });
 
-test("prices still load when persistent storage is full", async ({ page }) => {
+test("a full persistent store still allows batch and manual prices in memory", async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     Storage.prototype.setItem = () => {
       throw new DOMException("Storage full", "QuotaExceededError");
     };
   });
-  await page.route(PRICE_API, async (route) => {
-    const since =
-      new URL(route.request().url()).searchParams.get("since") ?? "0";
-    await route.fulfill({ json: priceResponse(since) });
-  });
-  await showTransactions(page, [OLD_TIMESTAMP]);
-  await expect(
-    page.getByRole("button", {
-      name: "Value on transaction date: ~200.00 EUR",
-    }),
-  ).toBeVisible();
+  await page.route(BULK_URL, (route) =>
+    route.fulfill({ json: bulkResponse() }),
+  );
+  await mockTrades(page);
+  await showTransactions(page, [RECENT_TIMESTAMP, OLD_TIMESTAMP]);
+  await expect(historicalAmount(page)).toHaveCount(1);
+  await requestButton(page).click();
+  await expect(historicalAmount(page)).toHaveCount(2);
 });
 
 test.describe("touch hints", () => {
@@ -343,28 +494,22 @@ test.describe("touch hints", () => {
     isMobile: true,
     hasTouch: true,
   });
-
-  test("tap toggles each hint without expanding the transaction, and tapping outside closes it", async ({
+  test("tapping a magnifier loads without a popup; tapping the price opens its explanation", async ({
     page,
   }) => {
-    await page.route(PRICE_API, async (route) => {
-      const since =
-        new URL(route.request().url()).searchParams.get("since") ?? "0";
-      await route.fulfill({ json: priceResponse(since) });
-    });
+    await mockTrades(page);
     await showTransactions(page, [OLD_TIMESTAMP]);
-    const current = page.getByRole("button", {
-      name: "Current value: ~400.00 EUR",
-    });
-    const historical = page.getByRole("button", {
-      name: "Value on transaction date: ~200.00 EUR",
-    });
-    await historical.tap();
+    await requestButton(page).tap();
+    await expect(historicalAmount(page)).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await historicalAmount(page).tap();
     await expect(page.getByRole("tooltip")).toContainText("Kraken");
     await expect(page.getByText("Tx hash:", { exact: true })).toHaveCount(0);
-    await historical.tap();
+    await historicalAmount(page).tap();
     await expect(page.getByRole("tooltip")).toHaveCount(0);
-    await current.tap();
+    await page
+      .getByRole("button", { name: "Current value: ~400.00 EUR" })
+      .tap();
     await expect(page.getByRole("tooltip")).toContainText(
       "current exchange rate",
     );
@@ -376,4 +521,20 @@ test.describe("touch hints", () => {
       ),
     ).toBe(true);
   });
+});
+
+test("the oldest of 720 completed UTC days is included, but the preceding day needs a click", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  await page.route(BULK_URL, (route) =>
+    route.fulfill({ json: bulkResponse() }),
+  );
+  await showTransactions(page, [
+    UTC_DAY - 720 * DAY + 3600,
+    UTC_DAY - 721 * DAY + 3600,
+  ]);
+  await expect(historicalAmount(page)).toHaveCount(1);
+  await expect(requestButton(page)).toHaveCount(1);
+  expect(requests).toEqual([BULK_URL]);
 });
