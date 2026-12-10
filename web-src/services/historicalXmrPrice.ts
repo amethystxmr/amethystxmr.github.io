@@ -152,7 +152,6 @@ async function fetchRecentPrices(currentDayTimestamp: number): Promise<void> {
     const response = await fetch(
       "https://api.kraken.com/0/public/OHLC?pair=XMREUR&interval=1440",
       {
-        signal: AbortSignal.timeout(15_000),
         credentials: "omit",
         referrerPolicy: "no-referrer",
       },
@@ -227,7 +226,6 @@ async function fetchPrice(day: HistoricalPriceDay): Promise<number | null> {
     const response = await fetch(
       `https://api.kraken.com/0/public/Trades?pair=XMREUR&since=${since}&count=1`,
       {
-        signal: AbortSignal.timeout(15_000),
         credentials: "omit",
         referrerPolicy: "no-referrer",
       },
