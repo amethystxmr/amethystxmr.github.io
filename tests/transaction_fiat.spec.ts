@@ -241,12 +241,11 @@ test("old dates request only on click; spinner shows status and success is share
   await requestButton(page).first().hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await requestButton(page).first().click();
-  await expect(loadingButton(page)).toBeVisible();
+  await expect(loadingButton(page)).toHaveCount(2);
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await expect(page.getByText("Tx hash:", { exact: true })).toHaveCount(0);
-  // Clicking the second row joins the same in-flight day request.
-  await requestButton(page).click();
-  await expect(loadingButton(page)).toHaveCount(2);
+  // Both rows read the same in-flight state for this day.
+  await expect(requestButton(page)).toHaveCount(0);
   await loadingButton(page).first().click();
   await expect(page.getByRole("tooltip")).toContainText(
     "Loading the historical",
@@ -270,6 +269,27 @@ test("a successful manual price updates other rows for the same day", async ({
   await requestButton(page).first().click();
   await expect(historicalAmount(page)).toHaveCount(2);
   expect(requests).toHaveLength(1);
+});
+
+test("the service reuses a rate persisted after the row mounted", async ({
+  page,
+}) => {
+  const requests = requestsToKraken(page);
+  await showTransactions(page, [OLD_TIMESTAMP]);
+  await expect(requestButton(page)).toBeVisible();
+  await page.evaluate(async () => {
+    const servicePath = "/services/historicalXmrPrice.ts";
+    const { historicalXmrPrices } = await import(servicePath);
+    const start = Date.parse("2017-08-31T00:00:00Z") / 1000;
+    // Another consumer has persisted a price after this row first mounted.
+    localStorage.setItem(
+      `xmr_historical_price_eur_kraken_utc_open_v2_${start}`,
+      "100",
+    );
+    await historicalXmrPrices.load({ start, end: start + 86400 }, Date.now());
+  });
+  await expect(historicalAmount(page)).toBeVisible();
+  expect(requests).toEqual([]);
 });
 
 test("today, future and missing dates show only the current value without history requests", async ({

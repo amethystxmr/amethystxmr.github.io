@@ -1,14 +1,7 @@
 import React from "react";
-import { Hint, useIsUnmountedRef } from "../ui";
+import { Hint } from "../ui";
 import { toFiat } from "../utils";
-import {
-  getHistoricalPriceDay,
-  getHistoricalXmrPrice,
-  getCachedHistoricalXmrPrice,
-  HISTORICAL_XMR_PRICE_UPDATED_EVENT,
-  isRecentHistoricalPriceDay,
-  requestHistoricalXmrPrice,
-} from "./historicalXmrPrice";
+import { useHistoricalXmrPrice } from "./useHistoricalXmrPrice";
 
 export function TransactionFiatAmount({
   amount,
@@ -22,16 +15,14 @@ export function TransactionFiatAmount({
   currentDayTimestamp: number;
 }) {
   const rootRef = React.useRef<HTMLSpanElement | null>(null);
-  const isUnmountedRef = useIsUnmountedRef();
   const [visible, setVisible] = React.useState(false);
-  const [historical, setHistorical] = React.useState<{
-    dayStart: number;
-    price: number | null;
-    loading: boolean;
-  } | null>(null);
-  const day = getHistoricalPriceDay(timestamp, currentDayTimestamp);
+  const {
+    day,
+    price: historicalPrice,
+    loading,
+    requestPrice,
+  } = useHistoricalXmrPrice(timestamp, currentDayTimestamp, visible);
   const dayStart = day?.start;
-  const dayEnd = day?.end;
 
   React.useEffect(() => {
     const root = rootRef.current;
@@ -51,66 +42,10 @@ export function TransactionFiatAmount({
     return () => observer.disconnect();
   }, [dayStart, visible]);
 
-  React.useEffect(() => {
-    if (!visible || dayStart === undefined || dayEnd === undefined) {
-      return;
-    }
-    let cancelled = false;
-    const day = { start: dayStart, end: dayEnd };
-    const cached = getCachedHistoricalXmrPrice(day);
-    setHistorical({
-      dayStart,
-      price: cached,
-      loading:
-        cached === null && isRecentHistoricalPriceDay(day, currentDayTimestamp),
-    });
-    const onCacheUpdated = () => {
-      const price = getCachedHistoricalXmrPrice(day);
-      if (price !== null) {
-        setHistorical({ dayStart, price, loading: false });
-      }
-    };
-    window.addEventListener(HISTORICAL_XMR_PRICE_UPDATED_EVENT, onCacheUpdated);
-    void getHistoricalXmrPrice(day, currentDayTimestamp).then(
-      (historicalPrice) => {
-        if (!cancelled) {
-          setHistorical({ dayStart, price: historicalPrice, loading: false });
-        }
-      },
-    );
-    return () => {
-      cancelled = true;
-      window.removeEventListener(
-        HISTORICAL_XMR_PRICE_UPDATED_EVENT,
-        onCacheUpdated,
-      );
-    };
-  }, [currentDayTimestamp, dayEnd, dayStart, visible]);
-
-  const requestPrice = () => {
-    if (!day) {
-      return;
-    }
-    const requestedDayStart = day.start;
-    setHistorical({ dayStart: requestedDayStart, price: null, loading: true });
-    void requestHistoricalXmrPrice(day).then((price) => {
-      if (!isUnmountedRef.current) {
-        setHistorical((previous) =>
-          previous?.dayStart === requestedDayStart
-            ? { dayStart: requestedDayStart, price, loading: false }
-            : previous,
-        );
-      }
-    });
-  };
-
   const currentValue =
     price !== null
       ? `~${toFiat(amount, price).toFixed(2)} EUR`
       : "Fiat unavailable";
-  const loaded = historical !== null && historical.dayStart === dayStart;
-  const historicalPrice = loaded ? historical.price : null;
-  const loading = loaded && historical.loading;
   const historicalValue =
     historicalPrice !== null
       ? `~${toFiat(amount, historicalPrice).toFixed(2)} EUR`
