@@ -30,9 +30,10 @@ jobs:
           - os: windows-latest
             artifact_suffix: windows
             target: --win portable
-          - os: macos-latest
+          # Avoid the saturated arm64 runner pool while keeping the arm64 app.
+          - os: macos-26-intel
             artifact_suffix: macos
-            target: --mac dmg
+            target: --mac dmg --arm64
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -62,6 +63,10 @@ jobs:
           npm run native:dist:ci -- ${{ matrix.target }} \
             -c.buildVersion="$BUILD_VERSION" \
             -c.artifactName='${productName}-${buildVersion}-${os}-${arch}.${ext}'
+
+      - name: Verify macOS app architecture
+        if: runner.os == 'macOS'
+        run: lipo -verify_arch arm64 dist-native/mac-arm64/AmethystXMR.app/Contents/MacOS/AmethystXMR
 
       - name: Upload native artifacts
         uses: actions/upload-artifact@v4
