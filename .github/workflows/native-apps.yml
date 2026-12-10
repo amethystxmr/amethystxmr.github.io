@@ -66,7 +66,7 @@ jobs:
 
       - name: Verify macOS app architecture
         if: runner.os == 'macOS'
-        run: lipo -verify_arch arm64 dist-native/mac-arm64/AmethystXMR.app/Contents/MacOS/AmethystXMR
+        run: lipo dist-native/mac-arm64/AmethystXMR.app/Contents/MacOS/AmethystXMR -verify_arch arm64
 
       - name: Upload native artifacts
         uses: actions/upload-artifact@v4
