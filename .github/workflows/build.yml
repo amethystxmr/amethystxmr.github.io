@@ -89,7 +89,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check native release target
+        id: release_target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq '.object.sha')"
+          if [ "$current_sha" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping native release for $GITHUB_SHA: master is now $current_sha. Binaries remain available in Actions artifacts." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Download native artifacts
+        if: steps.release_target.outputs.current == 'true'
         uses: actions/download-artifact@v4
         with:
           path: release-assets
@@ -97,10 +111,14 @@ jobs:
           merge-multiple: true
 
       - name: Build commit release tag
+        if: steps.release_target.outputs.current == 'true'
         id: release_tag
         run: echo "value=master-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Create release
+      - name: Prepare native release draft
+        id: release
+        if: steps.release_target.outputs.current == 'true'
+        continue-on-error: true
         uses: ncipollo/release-action@v1
         with:
           name: Master Native Build (${{ github.sha }})
@@ -108,10 +126,40 @@ jobs:
           commit: ${{ github.sha }}
           generateReleaseNotes: true
           artifactErrorsFailBuild: true
-          makeLatest: true
-          immutableCreate: true
+          draft: true
+          allowUpdates: true
+          updateOnlyUnreleased: true
+          makeLatest: false
           skipIfReleaseExists: true
           artifacts: release-assets/*
+
+      - name: Publish native release
+        id: publish
+        if: steps.release.outcome == 'success' && steps.release.outputs.id != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: |
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq '.object.sha')"
+          if [ "$current_sha" != "$GITHUB_SHA" ]; then
+            echo "Skipping native release publication for $GITHUB_SHA: master is now $current_sha. The draft remains unpublished; binaries are available in Actions artifacts." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false -f make_latest=true --silent
+
+      - name: Verify native release publication
+        if: steps.release.outcome == 'failure' || steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq '.object.sha')"
+          if [ "$current_sha" = "$GITHUB_SHA" ]; then
+            echo "Native release publication failed for the current master commit $GITHUB_SHA." >&2
+            exit 1
+          fi
+          echo "Master advanced to $current_sha during publication of $GITHUB_SHA. Binaries remain available in Actions artifacts." >> "$GITHUB_STEP_SUMMARY"
 
   wait_for_pages_deploy:
     needs:
